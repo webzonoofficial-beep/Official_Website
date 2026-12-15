@@ -2,7 +2,7 @@
 
 import { motion, AnimatePresence } from "framer-motion";
 import { Phone, Mail, MessageCircle, Globe, MapPin, ArrowRight, CheckCircle2, Loader2 } from "lucide-react";
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
 import * as z from "zod";
@@ -11,18 +11,31 @@ const contactCards = [
   { type: "phone" },
   { type: "standard", icon: <Mail className="w-5 h-5 text-text-main" />, label: "Email", value: "webzono.official@gmail.com", href: "webzono.official@gmail.com" },
   { type: "standard", icon: <MessageCircle className="w-5 h-5 text-text-main" />, label: "WhatsApp", value: "Message Us", href: "https://wa.me/917358859792?text=Hello%20WEBZONO%20Team%2C%0A%0AI%20visited%20your%20website%20and%20I%E2%80%99m%20interested%20in%20discussing%20a%20new%20project.%0A%0APlease%20let%20me%20know%20how%20we%20can%20get%20started." },
-  { type: "standard", icon: <Globe className="w-5 h-5 text-text-main" />, label: "Website", value: "www.webzono.com", href: "https://www.webzono.com" },
+  { type: "standard", icon: <Globe className="w-5 h-5 text-text-main" />, label: "Website", value: "www.webzono.in", href: "https://www.webzono.in" },
   { type: "standard", icon: <MapPin className="w-5 h-5 text-text-main" />, label: "Location", value: "Chennai, India" }
 ];
 
+const GENERIC_SUBMIT_ERROR = "Unable to submit your inquiry. Please try again later.";
+
 const contactSchema = z.object({
-  name: z.string().min(2, "Name is required"),
-  company: z.string().optional(),
-  email: z.string().email("Invalid email address"),
-  phone: z.string().min(5, "Valid phone number required"),
-  projectType: z.string(),
-  budget: z.string(),
-  description: z.string().min(20, "Please provide more details (min 20 chars)"),
+  name: z.string().trim().min(2, "Name is required").max(50, "Name is too long"),
+  company: z.string().trim().max(50, "Company name is too long").optional(),
+  email: z.string().trim().email("Invalid email address").max(80, "Email is too long"),
+  phone: z
+    .string()
+    .trim()
+    .min(5, "Valid phone number required")
+    .max(20, "Valid phone number required")
+    .regex(/^[+\d\s().-]{5,20}$/, "Valid phone number required")
+    .refine((val) => (val.match(/\d/g) || []).length >= 5, "Valid phone number required"),
+  projectType: z.string().min(1, "Project type is required"),
+  budget: z.string().min(1, "Budget range is required"),
+  description: z
+    .string()
+    .trim()
+    .min(20, "Please provide more details (min 20 chars)")
+    .max(500, "Description must be 500 characters or less"),
+  website: z.string().optional(),
 });
 
 type ContactFormValues = z.infer<typeof contactSchema>;
@@ -30,6 +43,16 @@ type ContactFormValues = z.infer<typeof contactSchema>;
 export default function ContactSection() {
   const [isSuccess, setIsSuccess] = useState(false);
   const [error, setError] = useState("");
+  const submitLockRef = useRef(false);
+  const successTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+    };
+  }, []);
 
   const {
     register,
@@ -41,12 +64,19 @@ export default function ContactSection() {
     defaultValues: {
       projectType: "Business Website",
       budget: "₹15K – ₹30K",
+      website: "",
     }
   });
 
   const onSubmit = async (data: ContactFormValues) => {
+    if (submitLockRef.current) {
+      return;
+    }
+
+    submitLockRef.current = true;
     setError("");
-    
+    setIsSuccess(false);
+
     try {
       const response = await fetch("/api/contact", {
         method: "POST",
@@ -54,17 +84,27 @@ export default function ContactSection() {
         body: JSON.stringify(data),
       });
 
-      const result = await response.json();
+      const result = await response.json().catch(() => null);
 
-      if (!response.ok) {
-        throw new Error(result.error || "Failed to submit inquiry.");
+      if (!response.ok || result?.success !== true) {
+        if ((response.status === 400 || response.status === 429) && typeof result?.error === "string") {
+          setError(result.error);
+        } else {
+          setError(GENERIC_SUBMIT_ERROR);
+        }
+        return;
       }
 
       setIsSuccess(true);
       reset();
-      setTimeout(() => setIsSuccess(false), 5000);
-    } catch (err: any) {
-      setError(err.message || "An unexpected error occurred.");
+      if (successTimerRef.current) {
+        clearTimeout(successTimerRef.current);
+      }
+      successTimerRef.current = setTimeout(() => setIsSuccess(false), 5000);
+    } catch {
+      setError(GENERIC_SUBMIT_ERROR);
+    } finally {
+      submitLockRef.current = false;
     }
   };
 
@@ -172,7 +212,15 @@ export default function ContactSection() {
             className="bg-white/5 rounded-2xl p-8 md:p-12 border border-surface-border relative overflow-hidden"
           >
             
-            <form onSubmit={handleSubmit(onSubmit)} className="relative z-10 flex flex-col gap-6">
+            <form onSubmit={handleSubmit(onSubmit)} noValidate className="relative z-10 flex flex-col gap-6">
+              <input
+                {...register("website")}
+                type="text"
+                tabIndex={-1}
+                autoComplete="off"
+                aria-hidden="true"
+                className="hidden"
+              />
               
               {/* Success Message overlay */}
               <AnimatePresence>
@@ -184,8 +232,8 @@ export default function ContactSection() {
                     className="absolute inset-0 bg-black/80 backdrop-blur-md rounded-xl z-20 flex flex-col items-center justify-center p-8 text-center border border-green-500/30"
                   >
                     <CheckCircle2 className="w-16 h-16 text-green-400 mb-4" />
-                    <h3 className="text-2xl font-semibold text-white mb-2">Inquiry Submitted!</h3>
-                    <p className="text-white/70">Thank you for reaching out. Our team will get back to you within 24 hours.</p>
+                    <h3 className="text-2xl font-semibold text-white mb-2">Inquiry Submitted Successfully!{" "}</h3>
+                    <p className="text-white/70">Our team will contact you soon.</p>
                   </motion.div>
                 )}
               </AnimatePresence>
@@ -233,9 +281,9 @@ export default function ContactSection() {
                     <option>iOS App</option>
                     <option>ERP</option>
                     <option>CRM</option>
-                    <option>AI Solution</option>
+                    {/* <option>AI Solution</option> */}
                     <option>Digital Marketing</option>
-                    <option>Cloud Solution</option>
+                    {/* <option>Cloud Solution</option> */}
                   </select>
                 </div>
                 <div className="flex flex-col gap-2">

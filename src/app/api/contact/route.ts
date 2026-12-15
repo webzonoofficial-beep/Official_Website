@@ -1,156 +1,215 @@
 import { NextResponse } from "next/server";
 import nodemailer from "nodemailer";
-import { z } from "zod";
+import {
+  buildInquiryEmailContent,
+  contactPayloadSchema,
+  formatSubmissionTimestamp,
+} from "@/lib/contact-email";
 
+const GENERIC_DELIVERY_ERROR = "Unable to submit your inquiry. Please try again later.";
+const DEFAULT_RECEIVER_EMAIL = "webzono.official@gmail.com";
 
-// Validation schema
-const contactSchema = z.object({
-  name: z.string().min(2, "Name is too short").max(50),
-  company: z.string().max(50).optional(),
-  email: z.string().email("Invalid email address").max(80),
-  phone: z.string().min(5).max(20),
-  projectType: z.string(),
-  budget: z.string(),
-  description: z.string().min(20, "Description is too short").max(1000),
-});
-
-// Simple in-memory rate limiting (Note: resets on serverless cold starts)
+// In-memory rate limiting per IP (Note: resets across serverless cold starts)
 const rateLimit = new Map<string, { count: number; timestamp: number }>();
-const RATE_LIMIT_WINDOW = 60 * 1000; // 1 minute
-const MAX_REQUESTS = 3;
+const RATE_LIMIT_WINDOW_MS = 60 * 1000;
+const MAX_REQUESTS_PER_WINDOW = 3;
+
+function getClientIp(req: Request): string {
+  const forwardedFor = req.headers.get("x-forwarded-for");
+  if (forwardedFor) {
+    const firstIp = forwardedFor.split(",")[0]?.trim();
+    if (firstIp) return firstIp;
+  }
+  const realIp = req.headers.get("x-real-ip")?.trim();
+  return realIp || "unknown";
+}
+
+function isRateLimited(ip: string): boolean {
+  const now = Date.now();
+
+  if (rateLimit.size > 500) {
+    rateLimit.forEach((entry, key) => {
+      if (now - entry.timestamp >= RATE_LIMIT_WINDOW_MS) {
+        rateLimit.delete(key);
+      }
+    });
+  }
+
+  const existing = rateLimit.get(ip);
+  if (!existing || now - existing.timestamp >= RATE_LIMIT_WINDOW_MS) {
+    rateLimit.set(ip, { count: 1, timestamp: now });
+    return false;
+  }
+
+  if (existing.count >= MAX_REQUESTS_PER_WINDOW) {
+    return true;
+  }
+
+  existing.count += 1;
+  return false;
+}
+
+function isPlaceholderCredential(value: string | undefined): boolean {
+  if (!value) return true;
+  const trimmed = value.trim();
+  if (!trimmed) return true;
+  return /^<.*>$/.test(trimmed);
+}
+
+function createSmtpTransporter() {
+  const smtpHost = process.env.SMTP_HOST?.trim();
+  const smtpPortRaw = process.env.SMTP_PORT?.trim();
+  const smtpUser = (process.env.SMTP_USER || process.env.EMAIL_USER)?.trim();
+  const smtpPass = (process.env.SMTP_PASS || process.env.EMAIL_PASS)?.trim();
+
+  if (isPlaceholderCredential(smtpUser) || isPlaceholderCredential(smtpPass)) {
+    return null;
+  }
+
+  const parsedPort = smtpPortRaw ? Number(smtpPortRaw) : 587;
+  const port = Number.isFinite(parsedPort) && parsedPort > 0 ? parsedPort : 587;
+  const secure = process.env.SMTP_SECURE
+    ? process.env.SMTP_SECURE.trim().toLowerCase() === "true"
+    : port === 465;
+
+  const timeouts = {
+    connectionTimeout: 10_000,
+    greetingTimeout: 10_000,
+    socketTimeout: 15_000,
+  };
+
+  if (smtpHost) {
+    return {
+      smtpUser: smtpUser!,
+      transporter: nodemailer.createTransport({
+        host: smtpHost,
+        port,
+        secure,
+        auth: {
+          user: smtpUser!,
+          pass: smtpPass!,
+        },
+        ...timeouts,
+      }),
+    };
+  }
+
+  return {
+    smtpUser: smtpUser!,
+    transporter: nodemailer.createTransport({
+      service: "gmail",
+      auth: {
+        user: smtpUser!,
+        pass: smtpPass!,
+      },
+      ...timeouts,
+    }),
+  };
+}
 
 export async function POST(req: Request) {
   try {
-    const emailUser = process.env.EMAIL_USER;
-    const emailPass = process.env.EMAIL_PASS;
-
-    const missingVars = [];
-    if (!emailUser) missingVars.push("EMAIL_USER");
-    if (!emailPass) missingVars.push("EMAIL_PASS");
-
-    let transporter;
-
-    if (missingVars.length > 0) {
-      console.error(`Email configuration error. Missing environment variables: ${missingVars.join(", ")}`);
-      console.warn("Falling back to Ethereal Email (mock SMTP service) for testing.");
-      
-      const testAccount = await nodemailer.createTestAccount();
-      transporter = nodemailer.createTransport({
-        host: "smtp.ethereal.email",
-        port: 587,
-        secure: false,
-        auth: {
-          user: testAccount.user,
-          pass: testAccount.pass,
-        },
-      });
-    } else {
-      transporter = nodemailer.createTransport({
-        service: "gmail",
-        auth: {
-          user: emailUser,
-          pass: emailPass,
-        },
-      });
-    }
-    
-    const ip = req.headers.get("x-forwarded-for") || "unknown";
-    
-    // Rate Limiting Logic
-    const now = Date.now();
-    const userRate = rateLimit.get(ip);
-    
-    if (userRate) {
-      if (now - userRate.timestamp < RATE_LIMIT_WINDOW) {
-        if (userRate.count >= MAX_REQUESTS) {
-          return NextResponse.json(
-            { error: "Too many requests. Please try again later." },
-            { status: 429 }
-          );
-        }
-        userRate.count++;
-      } else {
-        rateLimit.set(ip, { count: 1, timestamp: now });
-      }
-    } else {
-      rateLimit.set(ip, { count: 1, timestamp: now });
-    }
-
-    const body = await req.json();
-    console.log("[1/5] Request received:", JSON.stringify(body, null, 2));
-
-    // Server-side Validation
-    const validatedData = contactSchema.parse(body);
-    const submittedDate = new Date().toLocaleString();
-    
-    console.log("[2/5] Email service initialized successfully.");
-
-    // 1. Send Inquiry to Admin
-    try {
-      console.log("[3/5] Sending email to admin...");
-      const adminInfo = await transporter.sendMail({
-        from: `"WEBZONO Inquiries" <${emailUser || 'test@ethereal.email'}>`,
-        to: "webzono.official@gmail.com",
-        replyTo: validatedData.email,
-        subject: "New Website Inquiry - WEBZONO",
-        html: `
-          <h2>New Website Inquiry - WEBZONO</h2>
-          <p><strong>Name:</strong> ${validatedData.name}</p>
-          <p><strong>Email:</strong> ${validatedData.email}</p>
-          <p><strong>Phone:</strong> ${validatedData.phone}</p>
-          <p><strong>Company:</strong> ${validatedData.company || "N/A"}</p>
-          <p><strong>Service:</strong> ${validatedData.projectType}</p>
-          <p><strong>Message:</strong></p>
-          <p>${validatedData.description.replace(/\n/g, "<br/>")}</p>
-          <hr />
-          <p><strong>Date & Time:</strong> ${submittedDate}</p>
-        `,
-      });
-      
-      console.log("[4/5] Email sent successfully (Admin).");
-      console.log("[5/5] Email provider response:", adminInfo.response);
-
-      if (missingVars.length > 0) {
-        console.log("⚠️ NO REAL CREDENTIALS FOUND. Email intercepted by Ethereal. Preview URL: %s", nodemailer.getTestMessageUrl(adminInfo));
-      }
-    } catch (adminError: any) {
-      console.error("❌ Admin Email Error Details:", adminError);
+    const clientIp = getClientIp(req);
+    if (isRateLimited(clientIp)) {
       return NextResponse.json(
-        { error: `Failed to send email: ${adminError.message || 'SMTP Error'}` },
-        { status: 500 }
+        { error: "Too many requests. Please try again later." },
+        { status: 429 }
       );
     }
 
-    // 2. Send Auto-Reply to Client
+    let rawBody: unknown;
     try {
-      console.log("[3/5] Sending auto-reply to client...");
-      const clientInfo = await transporter.sendMail({
-        from: `"WEBZONO Team" <${emailUser || 'test@ethereal.email'}>`,
-        to: validatedData.email,
-        subject: "Thank you for contacting WEBZONO",
-        text: `Thank you for contacting WEBZONO.\n\nWe have received your project inquiry successfully.\n\nOur team will review your requirements and contact you within 1–2 business hours.\n\nRegards,\nWEBZONO Team`,
-      });
-      
-      console.log("[4/5] Auto-reply sent successfully (Client).");
-      console.log("[5/5] Email provider response:", clientInfo.response);
-      
-      if (missingVars.length > 0) {
-        console.log("⚠️ NO REAL CREDENTIALS FOUND. Auto-reply intercepted by Ethereal. Preview URL: %s", nodemailer.getTestMessageUrl(clientInfo));
-      }
-    } catch (clientError) {
-      console.error("❌ Client Email Error:", clientError);
-      // We still return success since the admin got the email, but log the error
+      rawBody = await req.json();
+    } catch {
+      return NextResponse.json(
+        { error: "Invalid request payload." },
+        { status: 400 }
+      );
     }
 
-    return NextResponse.json({ success: true });
-    
-  } catch (error) {
-    console.error("Contact API Error:", error);
-    if (error instanceof z.ZodError) {
-      return NextResponse.json({ error: error.errors[0].message }, { status: 400 });
+    const parsed = contactPayloadSchema.safeParse(rawBody);
+    if (!parsed.success) {
+      return NextResponse.json(
+        { error: parsed.error.issues[0]?.message || "Please check all required fields." },
+        { status: 400 }
+      );
     }
+
+    const validatedData = parsed.data;
+
+    // Reject automated bot submissions that populate the hidden honeypot field
+    if (validatedData.website && validatedData.website.length > 0) {
+      return NextResponse.json(
+        { error: "Invalid form submission." },
+        { status: 400 }
+      );
+    }
+
+    const smtpConfig = createSmtpTransporter();
+    if (!smtpConfig) {
+      console.error("Contact API error: SMTP credentials are missing or unconfigured.");
+      return NextResponse.json(
+        { error: GENERIC_DELIVERY_ERROR },
+        { status: 503 }
+      );
+    }
+
+    const receiverEmail =
+      process.env.INQUIRY_RECEIVER_EMAIL?.trim() || DEFAULT_RECEIVER_EMAIL;
+
+    const submittedAt = formatSubmissionTimestamp(new Date());
+    const { subject, html, text } = buildInquiryEmailContent(validatedData, submittedAt);
+
+    let adminInfo;
+    try {
+      adminInfo = await smtpConfig.transporter.sendMail({
+        from: `"WEBZONO Inquiries" <${smtpConfig.smtpUser}>`,
+        to: receiverEmail,
+        replyTo: validatedData.email,
+        subject,
+        html,
+        text,
+      });
+    } catch (adminError) {
+      console.error("Contact API SMTP delivery error:", adminError);
+      return NextResponse.json(
+        { error: GENERIC_DELIVERY_ERROR },
+        { status: 502 }
+      );
+    }
+
+    const acceptedRecipients = Array.isArray(adminInfo.accepted)
+      ? adminInfo.accepted.map((addr) => String(addr).toLowerCase())
+      : [];
+
+    if (
+      acceptedRecipients.length === 0 ||
+      !acceptedRecipients.includes(receiverEmail.toLowerCase())
+    ) {
+      console.error("Contact API SMTP delivery not confirmed by mail provider.");
+      return NextResponse.json(
+        { error: GENERIC_DELIVERY_ERROR },
+        { status: 502 }
+      );
+    }
+
+    // Non-blocking auto-reply to customer after primary inquiry delivery succeeds
+    try {
+      await smtpConfig.transporter.sendMail({
+        from: `"WEBZONO Team" <${smtpConfig.smtpUser}>`,
+        to: validatedData.email,
+        subject: "Thank you for contacting WEBZONO",
+        text: `Hi ${validatedData.name},\n\nThank you for contacting WEBZONO.\n\nWe have received your project inquiry successfully.\n\nOur team will review your requirements and contact you shortly.\n\nRegards,\nWEBZONO Team`,
+      });
+    } catch (clientError) {
+      console.error("Contact API client auto-reply warning:", clientError);
+    }
+
+    return NextResponse.json({ success: true }, { status: 200 });
+  } catch (error) {
+    console.error("Contact API unexpected error:", error);
     return NextResponse.json(
-      { error: "Internal server error" },
+      { error: GENERIC_DELIVERY_ERROR },
       { status: 500 }
     );
   }

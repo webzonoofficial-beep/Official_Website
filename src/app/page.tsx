@@ -144,8 +144,8 @@ export default function Home() {
             className="flex-1 w-full max-w-2xl relative aspect-[4/3] rounded-[28px] overflow-hidden border border-white/10 shadow-[0_20px_80px_rgba(59,130,246,0.2)] mt-10 lg:mt-0 group perspective-1000"
           >
             <div className="absolute inset-0 bg-blue-500/10 mix-blend-screen opacity-0 group-hover:opacity-100 transition-opacity duration-700 z-10" />
-            <Image sizes="(max-width: 768px) 100vw, 50vw" 
-              src="https://images.unsplash.com/photo-1618761714954-0b8cd0026356?ixlib=rb-4.0.3&auto=format&fit=crop&w=2070&q=80" 
+            <Image sizes="(max-width: 1023px) 100vw, 50vw" 
+              src="/assets/hero-workspace-hd.png" 
               alt="Premium Futuristic Digital Agency Office" 
               fill 
               className="object-cover transition-transform duration-700 ease-out group-hover:scale-[1.03]"
