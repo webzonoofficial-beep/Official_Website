@@ -1000,7 +1000,7 @@
 
         <form class="enquiry" id="enquiry" novalidate>
           <h3>Send a project enquiry</h3>
-          <p>Tell us about your project and press Send Email — <strong style="color:var(--ink)">Gmail opens in a new tab with everything filled in, addressed to webzono.official@gmail.com</strong>. Just press send there. Prefer chat? Use WhatsApp instead.</p>
+          <p>Tell us about your project and press Send — <strong style="color:var(--ink)">your enquiry goes straight to webzono.official@gmail.com</strong> and we reply within a day. Prefer chat? Use WhatsApp instead.</p>
           <div class="fields">
             <div class="field"><label for="f-name">Full Name *</label>
               <input id="f-name" name="Full Name" type="text" autocomplete="name" placeholder="Your name" required /></div>
@@ -1037,7 +1037,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
               WhatsApp Support · +91 73581 77544</button>
           </div>
-          <p class="form-note">Send Email opens Gmail in a new tab, addressed to webzono.official@gmail.com with your details filled in — press send there and we reply within a day. WhatsApp buttons open a chat with the same details filled in.</p>
+          <p class="form-note">Your enquiry is sent directly to webzono.official@gmail.com — we reply within a day. WhatsApp buttons open a chat with the same details filled in.</p>
         </form>
       </div>
     </div>
@@ -1232,11 +1232,11 @@ document.querySelectorAll("[data-plan]").forEach(function(a){
   });
 });
 
-/* enquiry -> opens Gmail compose in a NEW TAB pre-filled to the WEBZONO
-   company inbox (webzono.official@gmail.com), subject + all typed details
-   in the body; the visitor just presses Send in that tab. (mailto: would
-   open a desktop mail app instead of a new tab, so it is not used.)
-   WhatsApp buttons send the same details to the company numbers. */
+/* enquiry -> Web3Forms delivers it straight to the WEBZONO company inbox
+   (webzono.official@gmail.com) when the visitor presses Send — no Gmail
+   tab opens. The separate Send Email contact-card/footer links still open
+   Gmail compose in a new tab. WhatsApp buttons send the same details to
+   the company numbers. */
 var errEl=document.getElementById("form-error");
 var statusEl=document.getElementById("form-status");
 var enquiryForm=document.getElementById("enquiry");
@@ -1259,8 +1259,7 @@ function collectEnquiry(){
   errEl.classList.remove("show");
   return d;
 }
-function buildMessage(){
-  var d=collectEnquiry();if(!d)return null;
+function messageFrom(d){
   return "Hello WEBZONO Team,\n\nI visited your website and I'm interested in discussing a new project.\n\n"
     +"Name: "+d.name+"\n"
     +(d.company?"Company: "+d.company+"\n":"")
@@ -1271,30 +1270,71 @@ function buildMessage(){
     +"Project Description:\n"+d.desc+"\n\n"
     +"Please let me know how we can get started.";
 }
+function buildMessage(){
+  var d=collectEnquiry();if(!d)return null;
+  return messageFrom(d);
+}
+var sending=false;
 enquiryForm.addEventListener("submit",function(e){
   e.preventDefault();
+  if(sending)return;
   var d=collectEnquiry();
   if(!d)return;
-  var subject="New Project Enquiry \u2014 "+d.type+" ("+d.name+")";
-  var gmail="https://mail.google.com/mail/?view=cm&fs=1"
-    +"&to="+encodeURIComponent("webzono.official@gmail.com")
-    +"&su="+encodeURIComponent(subject)
-    +"&body="+encodeURIComponent(buildMessage());
-  /* Open Gmail compose in a new tab, synchronously inside the click so
-     popup blockers allow it. No "noopener" feature string here: it makes
-     window.open return null even on success, hiding a blocked popup. */
-  var win=window.open(gmail,"_blank");
-  if(win){try{win.opener=null;}catch(err){}}
-  statusEl.innerHTML=(win
-      ? "<b>\u2713 Gmail opened in a new tab</b> with your enquiry filled in, "
-      : "<b>Your browser blocked the new tab.</b> Your enquiry is ready \u2014 ")
-    +"addressed to webzono.official@gmail.com \u2014 just press <b>Send</b> there and it "
-    +"reaches our inbox. "
-    +"<a href=\""+gmail+"\" target=\"_blank\" rel=\"noopener\" style=\"color:#d8ffe4;font-weight:700;text-decoration:underline\">"
-    +(win?"Tap here to open it again":"Tap here to open Gmail and send")+"</a>, "
-    +"or use the WhatsApp buttons below instead.";
-  statusEl.classList.add("show");
-  statusEl.scrollIntoView({behavior:"smooth",block:"center"});
+  sending=true;
+  var originalLabel=sendEmailBtn.innerHTML;
+  sendEmailBtn.disabled=true;
+  sendEmailBtn.textContent="Sending your enquiry\u2026";
+  errEl.classList.remove("show");
+  statusEl.classList.remove("show");
+  var payload={
+    access_key:"3ad6de47-e585-4dc0-95ea-de61fe063c4d",
+    subject:"New Project Enquiry \u2014 "+d.type+" ("+d.name+")",
+    from_name:d.name,
+    replyto:d.email,
+    "Full Name":d.name,
+    "Company Name":d.company||"\u2014",
+    "Business Email":d.email,
+    "Phone Number":d.phone,
+    "Project Type":d.type,
+    "Budget Range":d.budget,
+    "Project Description":d.desc,
+    botcheck:false
+  };
+  var controller=("AbortController" in window)?new AbortController():null;
+  var timer=controller?setTimeout(function(){controller.abort();},20000):null;
+  fetch("https://api.web3forms.com/submit",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Accept":"application/json"},
+    body:JSON.stringify(payload),
+    signal:controller?controller.signal:undefined
+  }).then(function(res){
+    return res.json().catch(function(){return {};}).then(function(data){
+      if(!res.ok||data.success!==true)throw new Error(data.message||"Send failed");
+      return data;
+    });
+  }).then(function(){
+    statusEl.innerHTML="<b>\u2713 Enquiry sent successfully.</b> "
+      +"Thank you, "+d.name.replace(/[<>&"]/g,"")+" \u2014 your project enquiry has reached "
+      +"webzono.official@gmail.com. We will reply to "+d.email.replace(/[<>&"]/g,"")
+      +" within a day.";
+    statusEl.classList.add("show");
+    enquiryForm.reset();
+    statusEl.scrollIntoView({behavior:"smooth",block:"center"});
+  }).catch(function(){
+    var wa="https://wa.me/917358859792?text="+encodeURIComponent(messageFrom(d));
+    errEl.innerHTML="<b>Sorry, your enquiry could not be sent just now.</b> "
+      +"Please try again, or send the same details on "
+      +"<a href=\""+wa+"\" target=\"_blank\" rel=\"noopener\" "
+      +"style=\"color:#ffb4b4;font-weight:700;text-decoration:underline\">"
+      +"WhatsApp Sales \u00b7 +91 73588 59792</a> instead.";
+    errEl.classList.add("show");
+    errEl.scrollIntoView({behavior:"smooth",block:"center"});
+  }).then(function(){
+    if(timer)clearTimeout(timer);
+    sending=false;
+    sendEmailBtn.disabled=false;
+    sendEmailBtn.innerHTML=originalLabel;
+  });
 });
 function sendWhatsApp(number){
   var msg=buildMessage();if(!msg)return;
