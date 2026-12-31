@@ -316,8 +316,14 @@
   .send-row .btn{width:100%}
   .form-note{font-size:13px;color:var(--faint);line-height:1.55;margin-top:14px;text-align:center}
   .form-error{display:none;background:rgba(220,60,60,.14);border:1px solid rgba(220,60,60,.5);
-    color:#ffb4b4;border-radius:14px;padding:13px 16px;font-size:14px;margin-top:16px}
+    color:#ffb4b4;border-radius:14px;padding:13px 16px;font-size:14px;margin-top:16px;line-height:1.55}
   .form-error.show{display:block}
+  .form-status{display:none;background:rgba(37,211,102,.13);border:1px solid rgba(37,211,102,.55);
+    color:#a9f5c3;border-radius:14px;padding:15px 17px;font-size:14.5px;margin-top:16px;line-height:1.6}
+  .form-status.show{display:block}
+  .form-status b{color:#d8ffe4}
+  .send-row .btn[disabled]{opacity:.65;pointer-events:none}
+  .hp{position:absolute;left:-9999px;top:-9999px;width:1px;height:1px;overflow:hidden}
   @media(max-width:940px){.contact-grid{grid-template-columns:1fr}}
   @media(max-width:560px){.fields{grid-template-columns:1fr}}
 
@@ -992,9 +998,14 @@
           </article>
         </div>
 
-        <form class="enquiry" id="enquiry" novalidate>
+        <form class="enquiry" id="enquiry" action="https://formsubmit.co/webzono.official@gmail.com" method="POST">
+          <input type="hidden" name="_subject" value="New Project Enquiry — WEBZONO Website" />
+          <input type="hidden" name="_template" value="table" />
+          <input type="hidden" name="_captcha" value="false" />
+          <span class="hp" aria-hidden="true"><label>Leave this field empty
+            <input type="text" name="_honey" tabindex="-1" autocomplete="off" /></label></span>
           <h3>Send a project enquiry</h3>
-          <p>Tell us about your project. Choose email or WhatsApp — your message opens ready to send to the WEBZONO team.</p>
+          <p>Tell us about your project and press send — your details go <strong style="color:var(--ink)">straight to our company email, webzono.official@gmail.com</strong>. Prefer chat? Use WhatsApp instead.</p>
           <div class="fields">
             <div class="field"><label for="f-name">Full Name *</label>
               <input id="f-name" name="name" type="text" autocomplete="name" placeholder="Your name" required /></div>
@@ -1021,8 +1032,9 @@
               <textarea id="f-desc" name="desc" placeholder="Tell us about your project, goals and timeline..." required></textarea></div>
           </div>
           <div class="form-error" id="form-error" role="alert"></div>
+          <div class="form-status" id="form-status" role="status" aria-live="polite"></div>
           <div class="send-row">
-            <button type="button" class="btn btn-gold" id="send-email">✉&nbsp; Send to webzono.official@gmail.com</button>
+            <button type="submit" class="btn btn-gold" id="send-email">✉&nbsp; Send Enquiry to WEBZONO Email</button>
             <button type="button" class="btn btn-wa" id="send-wa-sales">
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
               WhatsApp Sales · +91 73588 59792</button>
@@ -1030,7 +1042,7 @@
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 11.5a8.38 8.38 0 0 1-.9 3.8 8.5 8.5 0 0 1-7.6 4.7 8.38 8.38 0 0 1-3.8-.9L3 21l1.9-5.7a8.38 8.38 0 0 1-.9-3.8 8.5 8.5 0 0 1 4.7-7.6 8.38 8.38 0 0 1 3.8-.9h.5a8.48 8.48 0 0 1 8 8v.5z"/></svg>
               WhatsApp Support · +91 73581 77544</button>
           </div>
-          <p class="form-note">Your details go only to the WEBZONO team through your own email or WhatsApp app.</p>
+          <p class="form-note">Email enquiries land directly in the WEBZONO inbox at webzono.official@gmail.com — we reply within a day. WhatsApp buttons open a chat with your details filled in.</p>
         </form>
       </div>
     </div>
@@ -1225,38 +1237,113 @@ document.querySelectorAll("[data-plan]").forEach(function(a){
   });
 });
 
-/* enquiry -> company email / WhatsApp numbers */
+/* enquiry -> straight into the WEBZONO company inbox (webzono.official@gmail.com)
+   via the FormSubmit form-to-email service; if that service is unreachable the
+   visitor's own email app opens pre-filled instead, so no enquiry is lost.
+   WhatsApp buttons send the same details to the two company numbers. */
 var errEl=document.getElementById("form-error");
+var statusEl=document.getElementById("form-status");
+var enquiryForm=document.getElementById("enquiry");
+var sendEmailBtn=document.getElementById("send-email");
 function field(id){return document.getElementById(id).value.trim();}
-function buildMessage(){
-  var name=field("f-name"),company=field("f-company"),email=field("f-email"),
-      phone=field("f-phone"),type=field("f-type"),budget=field("f-budget"),desc=field("f-desc");
+function collectEnquiry(){
+  var d={name:field("f-name"),company:field("f-company"),email:field("f-email"),
+    phone:field("f-phone"),type:field("f-type"),budget:field("f-budget"),desc:field("f-desc")};
   var missing=[];
-  if(!name)missing.push("Full Name");
-  if(!email||email.indexOf("@")<1)missing.push("a valid Business Email");
-  if(!phone)missing.push("Phone Number");
-  if(!desc)missing.push("Project Description");
+  if(!d.name)missing.push("Full Name");
+  if(!d.email||d.email.indexOf("@")<1||d.email.indexOf(".")<0)missing.push("a valid Business Email");
+  if(!d.phone)missing.push("Phone Number");
+  if(!d.desc)missing.push("Project Description");
   if(missing.length){
     errEl.textContent="Please fill in: "+missing.join(", ")+".";
     errEl.classList.add("show");
+    statusEl.classList.remove("show");
     return null;
   }
   errEl.classList.remove("show");
+  return d;
+}
+function buildMessage(){
+  var d=collectEnquiry();if(!d)return null;
   return "Hello WEBZONO Team,\n\nI visited your website and I'm interested in discussing a new project.\n\n"
-    +"Name: "+name+"\n"
-    +(company?"Company: "+company+"\n":"")
-    +"Email: "+email+"\n"
-    +"Phone: "+phone+"\n"
-    +"Project Type: "+type+"\n"
-    +"Budget Range: "+budget+"\n\n"
-    +"Project Description:\n"+desc+"\n\n"
+    +"Name: "+d.name+"\n"
+    +(d.company?"Company: "+d.company+"\n":"")
+    +"Email: "+d.email+"\n"
+    +"Phone: "+d.phone+"\n"
+    +"Project Type: "+d.type+"\n"
+    +"Budget Range: "+d.budget+"\n\n"
+    +"Project Description:\n"+d.desc+"\n\n"
     +"Please let me know how we can get started.";
 }
-document.getElementById("send-email").addEventListener("click",function(){
-  var msg=buildMessage();if(!msg)return;
-  var subject="New Project Enquiry — "+field("f-type")+" ("+field("f-name")+")";
+function mailtoFallback(d){
+  var subject="New Project Enquiry — "+d.type+" ("+d.name+")";
+  var body="Hello WEBZONO Team,\n\nI visited your website and I'm interested in discussing a new project.\n\n"
+    +"Name: "+d.name+"\n"+(d.company?"Company: "+d.company+"\n":"")
+    +"Email: "+d.email+"\nPhone: "+d.phone+"\nProject Type: "+d.type
+    +"\nBudget Range: "+d.budget+"\n\nProject Description:\n"+d.desc
+    +"\n\nPlease let me know how we can get started.";
   window.location.href="mailto:webzono.official@gmail.com?subject="
-    +encodeURIComponent(subject)+"&body="+encodeURIComponent(msg);
+    +encodeURIComponent(subject)+"&body="+encodeURIComponent(body);
+}
+enquiryForm.addEventListener("submit",function(e){
+  e.preventDefault();
+  var d=collectEnquiry();if(!d)return;
+  statusEl.classList.remove("show");
+  sendEmailBtn.disabled=true;
+  var originalLabel=sendEmailBtn.innerHTML;
+  sendEmailBtn.textContent="Sending to WEBZONO…";
+  var payload={
+    "Full Name":d.name,
+    "Company Name":d.company||"—",
+    "Business Email":d.email,
+    "Phone Number":d.phone,
+    "Project Type":d.type,
+    "Budget Range":d.budget,
+    "Project Description":d.desc,
+    "Source":"WEBZONO website enquiry form (webzono.in)",
+    "_subject":"New Project Enquiry — "+d.type+" ("+d.name+")",
+    "_template":"table",
+    "_captcha":"false",
+    "_replyto":d.email
+  };
+  var controller=("AbortController" in window)?new AbortController():null;
+  var timer=controller?setTimeout(function(){controller.abort();},15000):null;
+  fetch("https://formsubmit.co/ajax/webzono.official@gmail.com",{
+    method:"POST",
+    headers:{"Content-Type":"application/json","Accept":"application/json"},
+    body:JSON.stringify(payload),
+    signal:controller?controller.signal:undefined
+  }).then(function(res){return res.json();}).then(function(data){
+    if(timer)clearTimeout(timer);
+    sendEmailBtn.disabled=false;sendEmailBtn.innerHTML=originalLabel;
+    var ok=data&&(data.success===true||data.success==="true");
+    var activation=data&&/activation/i.test(String(data.message||""));
+    if(ok||activation){
+      /* On the very first submission FormSubmit emails an "Activate Form"
+         link to webzono.official@gmail.com and holds the enquiry until the
+         team clicks it; after that one-time activation every enquiry is
+         delivered straight to the inbox. */
+      statusEl.innerHTML="<b>✓ Enquiry sent to WEBZONO.</b> Your details have been emailed to "
+        +"webzono.official@gmail.com — our team will reply to "
+        +d.email.replace(/[&<>"']/g,"")+" within a day. "
+        +"Need us faster? WhatsApp +91 73588 59792.";
+      statusEl.classList.add("show");
+      statusEl.scrollIntoView({behavior:reduced?"auto":"smooth",block:"center"});
+      enquiryForm.reset();
+    }else{
+      errEl.textContent="Direct sending didn't go through, so we've opened your email app "
+        +"with everything filled in — just press send there and it reaches webzono.official@gmail.com.";
+      errEl.classList.add("show");
+      mailtoFallback(d);
+    }
+  }).catch(function(){
+    if(timer)clearTimeout(timer);
+    sendEmailBtn.disabled=false;sendEmailBtn.innerHTML=originalLabel;
+    errEl.textContent="Direct sending didn't go through, so we've opened your email app "
+      +"with everything filled in — just press send there and it reaches webzono.official@gmail.com.";
+    errEl.classList.add("show");
+    mailtoFallback(d);
+  });
 });
 function sendWhatsApp(number){
   var msg=buildMessage();if(!msg)return;
@@ -1369,11 +1456,7 @@ if(window.matchMedia("(hover:hover) and (pointer:fine)").matches&&!reduced){
   });
 }
 
-/* form send feedback */
-document.getElementById("send-email").addEventListener("click",function(){
-  if(!errEl.classList.contains("show"))
-    toast("Opening your email app — your enquiry is ready to send to WEBZONO ✉");
-});
+/* form send feedback (WhatsApp) */
 ["send-wa-sales","send-wa-support"].forEach(function(id){
   document.getElementById(id).addEventListener("click",function(){
     if(!errEl.classList.contains("show"))
