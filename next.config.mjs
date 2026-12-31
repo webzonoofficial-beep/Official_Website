@@ -1,6 +1,16 @@
 /** @type {import('next').NextConfig} */
 const nextConfig = {
   reactStrictMode: true,
+  async rewrites() {
+    return {
+      beforeFiles: [
+        {
+          source: '/',
+          destination: '/webzono-demo-website.html',
+        },
+      ],
+    };
+  },
   images: {
     formats: ['image/webp'],
     minimumCacheTTL: 31536000,
